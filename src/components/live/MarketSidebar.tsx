@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Segmented } from 'antd';
 import SymbolWatchlist, { SymbolGroup } from './SymbolWatchlist';
-import { trendFollowAPI, WatchlistItem, WATCH_STAGE_LABELS } from '../../services/trendFollowAPI';
+import { trendFollowAPI, WatchlistItem, WATCH_STAGE_LABELS, WATCH_BIAS_LABELS } from '../../services/trendFollowAPI';
 import { leaderAPI, LeaderBoard, LeaderBoardItem } from '../../services/leaderAPI';
 import { marketRelaySocket, LiveTicker } from '../../services/marketRelayAPI';
 import styles from './MarketSidebar.module.scss';
@@ -22,6 +22,8 @@ interface MarketSidebarProps {
 const TAB_KEY = 'liveMarket.sidebarTab';
 /** 观察列表与趋势跟随页同频；龙头榜每根 15m 才更新一次 */
 const WATCH_POLL_MS = 30_000;
+/** 后端默认只合并 15m/1h/4h，5m 需显式传入 */
+const WATCH_TIMEFRAMES = ['5m', '15m', '1h', '4h'];
 const LEADER_POLL_MS = 120_000;
 /** 涨幅榜：WS 推送全市场行情（只占一个订阅，不计入 K 线流上限），本地排序后取前 N */
 const GAINERS_TOP = 5;
@@ -69,6 +71,32 @@ const leaderMeta = (it: LeaderBoardItem) => {
 
 const fmtPct = (v: number | null) => (v === null ? '--' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`);
 const fmtAmount = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : `${(v / 1e6).toFixed(0)}M`);
+
+const fmtRatio = (v: number | null | undefined, digits = 0) =>
+  v === null || v === undefined ? '--' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`;
+
+/** 观察列表附加信息：偏向着色；理由标签和各周期原始读数放悬停提示（行高固定放不下） */
+const watchMeta = (w: WatchlistItem) => {
+  const base = `${w.timeframes.join('/')} · ${WATCH_STAGE_LABELS[w.stage] ?? w.stage} · ${w.score}分`;
+  const bias = w.bias ? WATCH_BIAS_LABELS[w.bias] : null;
+  const lines: string[] = [];
+  if (bias) lines.push(`${bias}：${(w.bias_tags ?? []).map((t) => `${t.direction === 'bull' ? '+' : '-'}${t.text}`).join('；') || '无明显信号'}`);
+  w.details.forEach((d) => {
+    const i = d.bias_inputs;
+    if (!i) return;
+    lines.push(
+      `${d.timeframe}：相对量 ${i.rvol === null ? '--' : `×${i.rvol.toFixed(1)}`} · 拉升OI ${fmtRatio(i.oi_wave_change)} · 回调OI ${fmtRatio(i.oi_after_peak_change)} · 费率 ${fmtRatio(i.funding_rate, 4)}`,
+    );
+  });
+  const cls = w.bias === 'BULLISH' ? styles.bull : w.bias === 'BEARISH' ? styles.bear : undefined;
+  return (
+    <span title={lines.join('\n')}>
+      {bias && <b className={cls}>{bias}</b>}
+      {bias && ' · '}
+      {base}
+    </span>
+  );
+};
 
 /** 涨幅榜附加信息：列太窄只放 24h 成交额，三个周期的涨幅放悬停提示 */
 const gainerMeta = (t: LiveTicker) => {
@@ -123,7 +151,7 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
       return window.setInterval(run, ms);
     };
     const timers = [
-      poll(() => trendFollowAPI.getWatchlist().then((rows) => { if (!disposed) setWatch(rows); }), WATCH_POLL_MS),
+      poll(() => trendFollowAPI.getWatchlist({ timeframes: WATCH_TIMEFRAMES }).then((rows) => { if (!disposed) setWatch(rows); }), WATCH_POLL_MS),
       poll(
         () => Promise.all([leaderAPI.getBoard('24h'), leaderAPI.getBoard('4h')]).then((b) => { if (!disposed) setBoards(b); }),
         LEADER_POLL_MS,
@@ -160,7 +188,7 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
     groups = [{
       rows: rows.slice(0, maxRows).map((w) => ({
         symbol: w.symbol,
-        meta: `${w.timeframes.join('/')} · ${WATCH_STAGE_LABELS[w.stage] ?? w.stage} · ${w.score}分`,
+        meta: watchMeta(w),
       })),
     }];
     emptyText = watch === null ? '加载中…' : '观察列表为空';

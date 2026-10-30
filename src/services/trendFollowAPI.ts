@@ -160,6 +160,29 @@ export const SCORE_TAG_VALUES: Record<string, number> = {
   临近超时: -1,
 };
 
+/** 多空偏向 */
+export type WatchBias = 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+
+export const WATCH_BIAS_LABELS: Record<WatchBias, string> = {
+  BULLISH: '偏多',
+  BEARISH: '偏空',
+  NEUTRAL: '中性',
+};
+
+/** 偏向理由标签：bull 绿 / bear 红，text 直接显示 */
+export interface WatchBiasTag {
+  direction: 'bull' | 'bear';
+  text: string;
+}
+
+/** 偏向判断的原始读数（均可能为 null；OI 变化、资金费率为小数，0.21 = 21%） */
+export interface WatchBiasInputs {
+  rvol: number | null;              // 相对量
+  oi_wave_change: number | null;    // 拉升段 OI 变化
+  oi_after_peak_change: number | null; // 回调段 OI 变化
+  funding_rate: number | null;
+}
+
 /** 单个周期的明细（画图用） */
 export interface WatchlistDetail {
   id: number;
@@ -182,6 +205,7 @@ export interface WatchlistDetail {
   stale: boolean;            // 临近超时
   watch_start_time: number;
   remark: string | null;
+  bias_inputs?: WatchBiasInputs;
 }
 
 /** 合并后的一行（一个币） */
@@ -202,6 +226,8 @@ export interface WatchlistItem {
   max_alert_level: number | null;
   score: number;
   score_tags: string[];
+  bias?: WatchBias;
+  bias_tags?: WatchBiasTag[];
   updated_at: string;
   details: WatchlistDetail[];
 }

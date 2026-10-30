@@ -5,7 +5,9 @@ import WatchlistCards, { KlineTarget } from '../components/trend/WatchlistCards'
 import SignalStats from '../components/trend/SignalStats';
 import DailyBreakoutPanel from '../components/trend/DailyBreakoutPanel';
 import LeaderBoardPanel from '../components/trend/LeaderBoardPanel';
+import BoxBreakoutPanel from '../components/trend/BoxBreakoutPanel';
 import LeaderBadge, { LeaderRanks } from '../components/trend/LeaderBadge';
+import BiasBadge from '../components/trend/BiasBadge';
 import styles from './TrendFollow.module.scss';
 import PageHeader from '../components/ui/PageHeader';
 import { TopProgressBar, DataSection, CoolRefreshButton } from '../components/ui';
@@ -24,7 +26,8 @@ const { Option } = Select;
 const TIMEFRAMES = ['5m', '15m', '1h', '4h'];
 const VIEW_MODE_KEY = 'trendFollow.viewMode';
 const ACTIVE_TAB_KEY = 'trendFollow.activeTab';
-type PageTab = 'watch' | 'dailyBreakout';
+type PageTab = 'watch' | 'dailyBreakout' | 'boxBreakout';
+const PAGE_TABS: PageTab[] = ['watch', 'dailyBreakout', 'boxBreakout'];
 // 信号统计暂时隐藏（代码保留）。改回 true 即恢复「报警事后表现 / 扳机入场对比 / AI 置信度校准」那一块。
 const SHOW_SIGNAL_STATS = false;
 type ViewMode = 'merged' | 'byTf';
@@ -103,9 +106,12 @@ const TrendFollow: React.FC<TrendFollowProps> = ({ isSidebarCollapsed = false })
   };
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
 
-  // 顶部 Tab：观察区 / 日线突破，记在浏览器里
+  // 顶部 Tab：观察区 / 日线突破 / 箱体突破，记在浏览器里
   const [activeTab, setActiveTab] = useState<PageTab>(() => {
-    try { return localStorage.getItem(ACTIVE_TAB_KEY) === 'dailyBreakout' ? 'dailyBreakout' : 'watch'; } catch { return 'watch'; }
+    try {
+      const saved = localStorage.getItem(ACTIVE_TAB_KEY) as PageTab;
+      return PAGE_TABS.includes(saved) ? saved : 'watch';
+    } catch { return 'watch'; }
   });
   const changeActiveTab = (t: PageTab) => {
     setActiveTab(t);
@@ -150,10 +156,10 @@ const TrendFollow: React.FC<TrendFollowProps> = ({ isSidebarCollapsed = false })
       const [ctxLists, alertData, merged] = await Promise.all([
         Promise.all(tfs.map(tf => trendFollowAPI.getWatchContexts({ timeframe: tf, state: stateFilter, limit: 200 }))),
         trendFollowAPI.getRecentAlerts({ timeframe: timeframeFilter, limit: 200 }),
-        // 合并列表只在合并视图下拉；选了周期就只合并该周期
-        viewMode === 'merged'
-          ? trendFollowAPI.getWatchlist({ timeframes: timeframeFilter ? [timeframeFilter] : undefined })
-          : Promise.resolve(null),
+        // 合并视图：选了周期就只合并该周期；按周期视图也要拉（取偏向标记），且默认不含 5m，需显式传全部周期
+        trendFollowAPI.getWatchlist({
+          timeframes: timeframeFilter ? [timeframeFilter] : viewMode === 'byTf' ? TIMEFRAMES : undefined,
+        }),
       ]);
       setContexts(ctxLists.flat());
       if (merged) setWatchlist(merged);
@@ -281,6 +287,9 @@ const TrendFollow: React.FC<TrendFollowProps> = ({ isSidebarCollapsed = false })
     (!stageFilter || w.stage === stageFilter)
   );
 
+  // 按周期视图借合并列表的偏向标记（同币只有一份偏向）
+  const watchBySymbol = React.useMemo(() => new Map(watchlist.map(w => [w.symbol, w])), [watchlist]);
+
   // 每个周期一个区域（无数据也保留区域），区域内按币种分组
   const timeframeSections = React.useMemo(() => {
     const byTf = new Map<string, WatchContext[]>(
@@ -366,14 +375,19 @@ const TrendFollow: React.FC<TrendFollowProps> = ({ isSidebarCollapsed = false })
         items={[
           { key: 'watch', label: '观察区' },
           { key: 'dailyBreakout', label: '日线突破' },
+          { key: 'boxBreakout', label: '箱体突破' },
         ]}
-        tabBarExtraContent={activeTab === 'dailyBreakout' && (
+        tabBarExtraContent={activeTab !== 'watch' && (
           <CoolRefreshButton onClick={() => setBreakoutRefreshKey(k => k + 1)} size="small" iconOnly />
         )}
       />
 
       {activeTab === 'dailyBreakout' && (
         <DailyBreakoutPanel refreshKey={breakoutRefreshKey} isSidebarCollapsed={isSidebarCollapsed} />
+      )}
+
+      {activeTab === 'boxBreakout' && (
+        <BoxBreakoutPanel refreshKey={breakoutRefreshKey} isSidebarCollapsed={isSidebarCollapsed} />
       )}
 
       {activeTab === 'watch' && (<>
@@ -626,6 +640,7 @@ const TrendFollow: React.FC<TrendFollowProps> = ({ isSidebarCollapsed = false })
                         {stripUsdt(ctx.symbol)}
                       </span>
                       {isLead && <LeaderBadge ranks={leaderRanks} symbol={ctx.symbol} />}
+                      {isLead && <BiasBadge item={watchBySymbol.get(ctx.symbol)} />}
                       {isLead && hasMore && !isExpanded && (
                         <span className={styles.groupCountBadge}>{groupCount}</span>
                       )}

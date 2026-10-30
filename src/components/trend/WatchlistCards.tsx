@@ -2,6 +2,7 @@ import React from 'react';
 import { Tooltip } from 'antd';
 import styles from './WatchlistCards.module.scss';
 import LeaderBadge, { LeaderRanks } from './LeaderBadge';
+import BiasBadge from './BiasBadge';
 import {
   WatchlistItem,
   WatchlistDetail,
@@ -134,6 +135,7 @@ const Card: React.FC<{ it: WatchlistItem; onOpenKline: WatchlistCardsProps['onOp
           {stripUsdt(it.symbol)}
         </span>
         {leaderRanks && <LeaderBadge ranks={leaderRanks} symbol={it.symbol} />}
+        <BiasBadge item={it} />
         <span className={styles.tfs}>
           {tfs.map((tf) => (
             <span
