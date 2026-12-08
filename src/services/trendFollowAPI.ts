@@ -260,6 +260,19 @@ class TrendFollowAPIService {
     return apiGet<WatchlistItem[]>(`${this.baseUrl}/watchlist`, { params: query });
   }
 
+  /** 当前列表只含活跃记录；看盘标注需同时读取已结束及手动移除的观察区。 */
+  async getWatchHistory(symbol: string): Promise<WatchContext[]> {
+    // 后端 limit=0 表示不限条数。按币种查询，避免全市场条数上限截断历史。
+    const params = { symbol, limit: 0 };
+    const groups = await Promise.all([
+      this.getWatchContexts(params),
+      this.getWatchContexts({ ...params, state: 'ABANDONED' }),
+      this.getWatchContexts({ ...params, state: 'BREAKTHROUGH' }),
+      this.getWatchContexts({ ...params, deleted: true }),
+    ]);
+    return groups.flat();
+  }
+
   async getAlerts(params?: {
     symbol?: string;
     timeframe?: string;

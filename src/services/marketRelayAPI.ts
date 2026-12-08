@@ -68,17 +68,17 @@ export class RelayHttpError extends Error {
 }
 
 /** 直接用 fetch：需要拿到 429 的 Retry-After，apiClient 会把状态码吞掉。retries=0 时 429 抛 RelayHttpError 交给调用方 */
-export async function fetchRelayKlines(q: KlineQuery, retries = 2): Promise<RelayKline[]> {
+export async function fetchRelayKlines(q: KlineQuery, retries = 2, signal?: AbortSignal): Promise<RelayKline[]> {
   const params = new URLSearchParams({ symbol: q.symbol, interval: q.interval, limit: String(q.limit ?? 500) });
   if (q.start_time !== undefined) params.set('start_time', String(q.start_time));
   if (q.end_time !== undefined) params.set('end_time', String(q.end_time));
   if (TOKEN) params.set('token', TOKEN);
 
-  const res = await fetch(`${API_BASE_URL}/api/market/klines?${params}`);
+  const res = await fetch(`${API_BASE_URL}/api/market/klines?${params}`, { signal });
   const wait = Number(res.headers.get('Retry-After') || 10) * 1000;
   if (res.status === 429 && retries > 0) {
     await new Promise((r) => setTimeout(r, wait));
-    return fetchRelayKlines(q, retries - 1);
+    return fetchRelayKlines(q, retries - 1, signal);
   }
   const body = await res.json().catch(() => null);
   if (!res.ok || !body?.success) {

@@ -6,7 +6,7 @@ import { leaderAPI, LeaderBoard, LeaderBoardItem } from '../../services/leaderAP
 import { marketRelaySocket, LiveTicker } from '../../services/marketRelayAPI';
 import styles from './MarketSidebar.module.scss';
 
-type Tab = 'fav' | 'watch' | 'leader' | 'gainers';
+type Tab = 'fav' | 'recent' | 'watch' | 'leader' | 'gainers';
 
 interface MarketSidebarProps {
   favorites: string[];
@@ -17,9 +17,13 @@ interface MarketSidebarProps {
   maxRows: number;
   /** 全部列表里的币（去重，用于后台预拉 K 线） */
   onSymbolsChange?: (symbols: string[]) => void;
+  /** 将服务端观察明细传给主图，复用当前轮询结果。 */
+  onWatchlistChange?: (items: WatchlistItem[]) => void;
 }
 
 const TAB_KEY = 'liveMarket.sidebarTab';
+const RECENT_KEY = 'liveMarket.recentSymbols';
+const MAX_RECENT = 15;
 /** 观察列表与趋势跟随页同频；龙头榜每根 15m 才更新一次 */
 const WATCH_POLL_MS = 30_000;
 /** 后端默认只合并 15m/1h/4h，5m 需显式传入 */
@@ -50,10 +54,21 @@ const rankGainers = (table: Map<string, LiveTicker>): GainerBoard => {
   return { '1h': top('1h'), '4h': top('4h'), '24h': top('24h') };
 };
 
+const readRecent = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(v)
+      ? v.filter((s): s is string => typeof s === 'string' && s.length > 0).slice(0, MAX_RECENT)
+      : [];
+  } catch {
+    return [];
+  }
+};
+
 const readTab = (): Tab => {
   try {
     const v = localStorage.getItem(TAB_KEY);
-    if (v === 'fav' || v === 'watch' || v === 'leader' || v === 'gainers') return v;
+    if (v === 'fav' || v === 'recent' || v === 'watch' || v === 'leader' || v === 'gainers') return v;
   } catch { /* 忽略 */ }
   return 'fav';
 };
@@ -105,12 +120,30 @@ const gainerMeta = (t: LiveTicker) => {
 };
 
 /** 四个列表打开页面就加载（给预拉用）；但只订阅当前页签里币的实时价，其余页签不占 WS K 线流 */
-const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSelect, onRemoveFavorite, maxRows, onSymbolsChange }) => {
+const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSelect, onRemoveFavorite, maxRows, onSymbolsChange, onWatchlistChange }) => {
   const [tab, setTab] = useState<Tab>(readTab);
+  const [recent, setRecent] = useState<string[]>(readRecent);
   const [watch, setWatch] = useState<WatchlistItem[] | null>(null);
   const [boards, setBoards] = useState<LeaderBoard[] | null>(null);
   const [gainers, setGainers] = useState<GainerBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const onWatchlistChangeRef = useRef(onWatchlistChange);
+  onWatchlistChangeRef.current = onWatchlistChange;
+
+  const saveRecent = (updater: (prev: string[]) => string[]) => {
+    setRecent((prev) => {
+      const next = updater(prev).slice(0, MAX_RECENT);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* 忽略 */ }
+      return next;
+    });
+  };
+
+  // 自动记录最近看过的币种（去重，最新看过的排最前，最多保留 15 个）
+  useEffect(() => {
+    const sym = current.trim().toUpperCase();
+    if (!sym) return;
+    saveRecent((prev) => (prev[0] === sym ? prev : [sym, ...prev.filter((s) => s !== sym)]));
+  }, [current]);
 
   const changeTab = (t: Tab) => {
     setTab(t);
@@ -151,7 +184,11 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
       return window.setInterval(run, ms);
     };
     const timers = [
-      poll(() => trendFollowAPI.getWatchlist({ timeframes: WATCH_TIMEFRAMES }).then((rows) => { if (!disposed) setWatch(rows); }), WATCH_POLL_MS),
+      poll(() => trendFollowAPI.getWatchlist({ timeframes: WATCH_TIMEFRAMES }).then((rows) => {
+        if (disposed) return;
+        setWatch(rows);
+        onWatchlistChangeRef.current?.(rows);
+      }), WATCH_POLL_MS),
       poll(
         () => Promise.all([leaderAPI.getBoard('24h'), leaderAPI.getBoard('4h')]).then((b) => { if (!disposed) setBoards(b); }),
         LEADER_POLL_MS,
@@ -168,6 +205,7 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
   onSymbolsChangeRef.current = onSymbolsChange;
   const allSymbolsKey = [...new Set([
     ...favorites,
+    ...recent,
     ...(watch ?? []).slice(0, WATCH_PREFETCH_MAX).map((w) => w.symbol),
     ...(boards ?? []).flatMap((b) => b.items.map((it) => it.symbol)),
     ...(gainers ? GAINER_WINDOWS.flatMap((w) => gainers[w].map((t) => t.symbol)) : []),
@@ -182,6 +220,9 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
   if (tab === 'fav') {
     groups = [{ rows: favorites.map((symbol) => ({ symbol })) }];
     emptyText = '点工具栏的 ☆ 把当前币种加入自选';
+  } else if (tab === 'recent') {
+    groups = [{ rows: recent.slice(0, MAX_RECENT).map((symbol) => ({ symbol })) }];
+    emptyText = '还没有浏览记录，切换币种后会自动记录在这里';
   } else if (tab === 'watch') {
     // 后端已按评分从高到低排好
     const rows = watch ?? [];
@@ -221,6 +262,7 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
           onChange={(v) => changeTab(v as Tab)}
           options={[
             { value: 'fav', label: '自选' },
+            { value: 'recent', label: '最近' },
             { value: 'watch', label: '观察' },
             { value: 'leader', label: '龙头' },
             { value: 'gainers', label: '涨幅' },
@@ -234,7 +276,13 @@ const MarketSidebar: React.FC<MarketSidebarProps> = ({ favorites, current, onSel
           groups={groups}
           current={current}
           onSelect={onSelect}
-          onRemove={tab === 'fav' ? onRemoveFavorite : undefined}
+          onRemove={
+            tab === 'fav'
+              ? onRemoveFavorite
+              : tab === 'recent'
+                ? (s) => saveRecent((prev) => prev.filter((x) => x !== s))
+                : undefined
+          }
           emptyText={emptyText}
           pctLabel={tab === 'gainers' ? '涨幅' : undefined}
         />

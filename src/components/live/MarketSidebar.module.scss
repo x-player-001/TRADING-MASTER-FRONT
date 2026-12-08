@@ -8,6 +8,11 @@
 .tabs {
   flex-shrink: 0;
   padding: 0.5rem 0.5rem 0.25rem;
+
+  :global(.ant-segmented-item-label) {
+    padding: 0 4px;
+    font-size: 12px;
+  }
 }
 
 .list {

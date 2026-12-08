@@ -46,6 +46,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         { icon: '⏯️', label: 'K线回放', href: '#kline-replay', page: 'kline-replay' },
         { icon: '☯️', label: '缠论分析', href: '#chan-analysis', page: 'chan-analysis' },
         { icon: '🧪', label: '策略交易', href: '#paper-trading', page: 'paper-trading' },
+        { icon: '✨', label: 'Gemini 模拟盘', href: '#gemini-paper', page: 'gemini-paper' },
+        { icon: '🔬', label: '因子研究', href: '#factor-research', page: 'factor-research' },
       ]
     },
     {

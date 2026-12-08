@@ -25,10 +25,13 @@ import TradeJournal from './pages/TradeJournal';
 import KlineReplay from './pages/KlineReplay';
 import ChanAnalysis from './pages/ChanAnalysis';
 import LiveMarket from './pages/LiveMarket';
+import LiveTerminal from './pages/LiveTerminal';
 import PaperTrading from './pages/PaperTrading';
+import GeminiPaper from './pages/GeminiPaper';
 import AStockPicks from './pages/AStockPicks';
 import WatchPool from './pages/WatchPool';
 import MarketSentiment from './pages/MarketSentiment';
+import FactorResearch from './pages/FactorResearch';
 // 链上数据模块
 import PotentialTokens from './pages/PotentialTokens';
 import MonitorTokens from './pages/MonitorTokens';
@@ -127,12 +130,18 @@ function App() {
         setCurrentPage('chan-analysis');
       } else if (hash === 'live-market') {
         setCurrentPage('live-market');
+      } else if (hash === 'live-terminal') {
+        setCurrentPage('live-terminal');
       } else if (hash === 'paper-trading') {
         setCurrentPage('paper-trading');
+      } else if (hash === 'gemini-paper') {
+        setCurrentPage('gemini-paper');
       } else if (hash === 'astock-picks') {
         setCurrentPage('astock-picks');
       } else if (hash === 'watch-pool') {
         setCurrentPage('watch-pool');
+      } else if (hash === 'factor-research') {
+        setCurrentPage('factor-research');
       } else if (hash === 'market-sentiment') {
         setCurrentPage('market-sentiment');
       } else if (hash === 'potential-tokens') {
@@ -241,12 +250,16 @@ function App() {
         return <LiveMarket isSidebarCollapsed={isSidebarCollapsed} />;
       case 'paper-trading':
         return <PaperTrading isSidebarCollapsed={isSidebarCollapsed} />;
+      case 'gemini-paper':
+        return <GeminiPaper />;
       case 'astock-picks':
         return <AStockPicks isSidebarCollapsed={isSidebarCollapsed} />;
       case 'watch-pool':
         return <WatchPool isSidebarCollapsed={isSidebarCollapsed} />;
       case 'market-sentiment':
         return <MarketSentiment isSidebarCollapsed={isSidebarCollapsed} />;
+      case 'factor-research':
+        return <FactorResearch />;
       // 链上数据模块页面
       case 'potential-tokens':
         return <PotentialTokens isSidebarCollapsed={isSidebarCollapsed} />;
@@ -266,6 +279,24 @@ function App() {
         return <Dashboard isSidebarCollapsed={isSidebarCollapsed} />;
     }
   };
+
+  if (currentPage === 'live-terminal') {
+    return (
+      <ConfigProvider
+        theme={{
+          algorithm: theme.darkAlgorithm,
+          token: {
+            colorBgBase: '#0b0e14',
+            colorBgContainer: '#111621',
+            colorBorder: '#1e2636',
+            colorPrimary: '#38bdf8',
+          },
+        }}
+      >
+        <LiveTerminal />
+      </ConfigProvider>
+    );
+  }
 
   return (
     <ConfigProvider

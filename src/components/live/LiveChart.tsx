@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createChart,
+  createSeriesMarkers,
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
   PriceScaleMode,
   IChartApi,
   ISeriesApi,
+  ISeriesMarkersPluginApi,
+  Time,
   UTCTimestamp,
 } from 'lightweight-charts';
 import {
@@ -20,6 +23,7 @@ import { cacheGet, cacheKeyOf, cacheSet, PAGE_SIZE } from './klineCache';
 import { calcMACD, calcSMA, MacdResult } from '../replay/indicators';
 import { CountdownPrimitive } from '../replay/CountdownPrimitive';
 import { MeasurePoint, MeasurePrimitive } from './MeasurePrimitive';
+import { buildWatchEntryMarkers, formatWatchEntryTime, watchEntriesForLegend, WATCH_ENTRY_COLOR, WatchEntry } from './watchEntryMarkers';
 import styles from './LiveChart.module.scss';
 
 interface LiveChartProps {
@@ -34,7 +38,12 @@ interface LiveChartProps {
   showMacd?: boolean;
   /** 主图价格轴用对数坐标 */
   logScale?: boolean;
+  /** 当前币种各周期的入观察时间（服务端 UTC 毫秒）。 */
+  watchEntries?: WatchEntry[];
+  watchHistoryError?: string | null;
 }
+
+const EMPTY_WATCH_ENTRIES: WatchEntry[] = [];
 
 const UP = '#26a69a';
 const DOWN = '#ef5350';
@@ -132,10 +141,17 @@ const formatBarTime = (ms: number, interval: RelayInterval) => {
   return INTERVAL_MS[interval] >= 86_400_000 ? date : `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastBar, showMa = true, showMacd = true, logScale = false }) => {
+const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastBar, showMa = true, showMacd = true, logScale = false, watchEntries = EMPTY_WATCH_ENTRIES, watchHistoryError }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const watchMarkersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const validWatchEntries = useMemo(() => watchEntries
+    .filter((entry) => Number.isFinite(entry.watch_start_time) && entry.watch_start_time > 0)
+    .slice()
+    .sort((a, b) => a.watch_start_time - b.watch_start_time), [watchEntries]);
+  const watchEntriesRef = useRef(validWatchEntries);
+  watchEntriesRef.current = validWatchEntries;
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const countdownRef = useRef<CountdownPrimitive | null>(null);
   const measureRef = useRef<MeasurePrimitive | null>(null);
@@ -155,6 +171,10 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
   onLastBarRef.current = onLastBar;
   const intervalRef = useRef(interval);
   intervalRef.current = interval;
+
+  const renderWatchMarkers = useCallback(() => {
+    watchMarkersRef.current?.setMarkers(buildWatchEntryMarkers(barsRef.current, watchEntriesRef.current));
+  }, []);
 
   /** 按起止点算标签（涨跌、根数、时长、区间成交量）并重画测量框 */
   const drawMeasure = useCallback(() => {
@@ -214,6 +234,7 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
       wickDownColor: DOWN,
     });
     candleRef.current.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.22 } });
+    watchMarkersRef.current = createSeriesMarkers(candleRef.current, []);
     countdownRef.current = new CountdownPrimitive();
     candleRef.current.attachPrimitive(countdownRef.current);
     measureRef.current = new MeasurePrimitive();
@@ -345,6 +366,8 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('keydown', onKey);
       observer.disconnect();
+      watchMarkersRef.current?.detach();
+      watchMarkersRef.current = null;
       chart.remove();
       chartRef.current = null;
       candleRef.current = null;
@@ -355,6 +378,10 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
       macdRef.current = null;
     };
   }, [drawMeasure]);
+
+  useEffect(() => {
+    renderWatchMarkers();
+  }, [validWatchEntries, renderWatchMarkers]);
 
   /**
    * 重算指标。full=true 时整段 setData（加载、补拉、翻页、开关指标）；
@@ -479,6 +506,7 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
     let backfilling = false;
 
     barsRef.current = [];
+    renderWatchMarkers();
     candle.setData([]);
     volume.setData([]);
     setLastBar(null);
@@ -506,6 +534,7 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
       else bars.push(k);
       candle.update(toCandle(k));
       volume.update(toVolume(k));
+      if (!last || last.open_time !== k.open_time) renderWatchMarkers();
       return true;
     };
 
@@ -573,6 +602,7 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
       candle.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 1 / 10 ** p } });
       candle.setData(bars.map(toCandle));
       volume.setData(bars.map(toVolume));
+      renderWatchMarkers();
     };
     const showLatest = () => {
       const n = barsRef.current.length;
@@ -632,6 +662,7 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
           }
           candle.setData(barsRef.current.map(toCandle));
           volume.setData(barsRef.current.map(toVolume));
+          renderWatchMarkers();
           renderIndicators(true);
           // 保持视野不跳：逻辑序号整体右移 older.length
           if (visible) {
@@ -653,9 +684,10 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
       removeListener();
       unsubscribe();
     };
-  }, [symbol, interval, renderIndicators, drawMeasure]);
+  }, [symbol, interval, renderIndicators, drawMeasure, renderWatchMarkers]);
 
   const shown = hoverBar ?? lastBar;
+  const legendWatchEntries = watchEntriesForLegend(validWatchEntries, hoverBar);
   const change = shown ? shown.close - shown.open : 0;
   const changePct = shown && shown.open ? (change / shown.open) * 100 : 0;
   const tone = change >= 0 ? styles.up : styles.down;
@@ -673,6 +705,16 @@ const LiveChart: React.FC<LiveChartProps> = ({ symbol, interval, isDark, onLastB
           <span className={styles.symbol}>{symbol}</span>
           <span className={styles.dim}>{interval} · 币安永续</span>
         </div>
+        {validWatchEntries.length > 0 && (
+          <div className={`${styles.ohlc} ${styles.mono}`} style={{ color: WATCH_ENTRY_COLOR }}>
+            <span>▼ 入观察（UTC+8 · 共 {validWatchEntries.length} 次）</span>
+            {legendWatchEntries.map((entry) => (
+              <span key={entry.id}>{entry.timeframe} {formatWatchEntryTime(entry.watch_start_time)}</span>
+            ))}
+            <span className={styles.dim}>悬停标记所在 K 线查看时间</span>
+          </div>
+        )}
+        {watchHistoryError && <div className={styles.dim}>{watchHistoryError}</div>}
         {shown && (
           <div className={`${styles.ohlc} ${styles.mono}`}>
             <span className={styles.dim}>{formatBarTime(shown.open_time, interval)}</span>

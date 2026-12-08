@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AutoComplete, Button, Checkbox, Segmented, Tooltip } from 'antd';
 import PageHeader from '../components/ui/PageHeader';
 import LiveChart from '../components/live/LiveChart';
 import MarketSidebar from '../components/live/MarketSidebar';
 import { setPrefetchTargets, stopPrefetch } from '../components/live/klineCache';
+import { useWatchHistory } from '../components/live/useWatchHistory';
+import { mergeWatchEntries } from '../components/live/watchEntryMarkers';
 import { replayAPI } from '../services/replayAPI';
+import type { WatchlistItem } from '../services/trendFollowAPI';
 import {
   isRelayInterval,
   marketRelaySocket,
@@ -91,6 +94,12 @@ const LiveMarket: React.FC<LiveMarketProps> = () => {
   const [status, setStatus] = useState<RelayStatus>(marketRelaySocket.getStatus());
   const [watchlist, setWatchlist] = useState<string[] | null>(readWatchlist);
   const [sidebarSymbols, setSidebarSymbols] = useState<string[]>([]);
+  const [watchItems, setWatchItems] = useState<WatchlistItem[]>([]);
+  const { entries: watchHistory, error: watchHistoryError } = useWatchHistory(symbol);
+  const watchEntries = useMemo(() => mergeWatchEntries(
+    watchHistory,
+    watchItems.find((item) => item.symbol === symbol)?.details ?? [],
+  ), [watchHistory, watchItems, symbol]);
 
   const update = useCallback((patch: Partial<Settings>) => {
     setSettings((prev) => {
@@ -159,6 +168,14 @@ const LiveMarket: React.FC<LiveMarketProps> = () => {
   return (
     <div className={styles.page}>
       <PageHeader title="实时看盘" subtitle="币安 U 本位合约实时 K 线（服务器中转）" icon="📺">
+        <Button
+          size="small"
+          type="primary"
+          ghost
+          onClick={() => window.open(`/terminal.html?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`, '_blank')}
+        >
+          独立看盘终端 ↗
+        </Button>
         <span className={`${styles.status} ${styles[status]}`}>
           <i className={styles.dot} />
           {STATUS_TEXT[status]}
@@ -215,6 +232,8 @@ const LiveMarket: React.FC<LiveMarketProps> = () => {
             showMa={showMa}
             showMacd={showMacd}
             logScale={logScale}
+            watchEntries={watchEntries}
+            watchHistoryError={watchHistoryError}
           />
         </div>
         <div className={styles.watchCard}>
@@ -223,6 +242,7 @@ const LiveMarket: React.FC<LiveMarketProps> = () => {
             current={symbol}
             maxRows={MAX_WATCHLIST}
             onSymbolsChange={setSidebarSymbols}
+            onWatchlistChange={setWatchItems}
             onSelect={(s) => {
               setSymbolInput(s);
               if (s !== symbol) update({ symbol: s });
